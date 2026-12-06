@@ -86,10 +86,27 @@ object LuckRingSdkHelper {
     }
 
     fun initialized(ctx: Context) {
-        if (context == null) {
-            context = ctx.applicationContext
-            BluetoothHelper.getInstance().init()
-            BluetoothHelper.getInstance().initProxy(ctx.applicationContext)
+        val appCtx = ctx.applicationContext
+        context = appCtx
+        try {
+            ce.com.cenewbluesdk.proxy.BleFactory.getInstance(appCtx)
+        } catch (t: Throwable) {
+            android.util.Log.e("LuckRing", "BleFactory init error", t)
+        }
+        try {
+            ce.com.cenewbluesdk.BleContentProvider.CEBlueSharedPreference.getInstance(appCtx)
+        } catch (t: Throwable) {
+            android.util.Log.e("LuckRing", "CEBlueSharedPreference init error", t)
+        }
+        try {
+            BluetoothHelper.getInstance().init(appCtx)
+        } catch (t: Throwable) {
+            android.util.Log.e("LuckRing", "BluetoothHelper init error", t)
+        }
+        try {
+            BluetoothHelper.getInstance().initProxy(appCtx)
+        } catch (t: Throwable) {
+            android.util.Log.e("LuckRing", "BluetoothHelper initProxy error", t)
         }
     }
 
@@ -98,24 +115,38 @@ object LuckRingSdkHelper {
         deviceList.clear()
         deviceMap.clear()
         scanCallback = onDevices
-        BluetoothHelper.getInstance().scanningDeviceInit(context!!, scanListener)
-        BluetoothHelper.getInstance().setScanTimeOut(timeoutMs)
-        BluetoothHelper.getInstance().setBlueScanComplete(object : OnBlueScanCompleteListener {
-            override fun onBlueScanComplete() {
-                scanCallback?.invoke(ArrayList(deviceList))
-                scanCallback = null
-            }
-        })
-        BluetoothHelper.getInstance().startScan()
+        try {
+            BluetoothHelper.getInstance().scanningDeviceInit(context!!, scanListener)
+            BluetoothHelper.getInstance().setScanTimeOut(timeoutMs)
+            BluetoothHelper.getInstance().setBlueScanComplete(object : OnBlueScanCompleteListener {
+                override fun onBlueScanComplete() {
+                    scanCallback?.invoke(ArrayList(deviceList))
+                    scanCallback = null
+                }
+            })
+            BluetoothHelper.getInstance().startScan()
+        } catch (e: Exception) {
+            android.util.Log.e("LuckRing", "startScan failed", e)
+            scanCallback?.invoke(emptyList())
+            scanCallback = null
+        }
     }
 
     fun stopScan() {
-        BluetoothHelper.getInstance().stopScan()
+        try {
+            BluetoothHelper.getInstance().stopScan()
+        } catch (e: Exception) {
+            android.util.Log.w("LuckRing", "stopScan failed", e)
+        }
         scanCallback = null
     }
 
     fun connect(address: String, result: MethodChannel.Result) {
-        val rcv = BluetoothHelper.getInstance().getRcvDataManager()
+        val rcv = try { BluetoothHelper.getInstance().getRcvDataManager() } catch (e: Exception) { null }
+        if (rcv == null) {
+            result.error("NOT_INITIALIZED", "BluetoothHelper not initialized", null)
+            return
+        }
         val connKey = K6_Action.RCVD.RCVD_BLUE_CONNECT_STATE_CHANGE
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
         var resolved = false
@@ -126,32 +157,48 @@ object LuckRingSdkHelper {
                 when (status) {
                     K6_Action.RCVD.BLUE_CONNECTED -> {
                         resolved = true
-                        BluetoothHelper.getInstance().devicePairFinish(1)
-                        BluetoothHelper.getInstance().setEnableGsDataTrans(true)
-                        handler.post { result.success(true) }
+                        try {
+                            BluetoothHelper.getInstance().devicePairFinish(1)
+                            BluetoothHelper.getInstance().setEnableGsDataTrans(true)
+                        } catch (e: Exception) {
+                            android.util.Log.e("LuckRing", "Error enabling data trans", e)
+                        }
+                        handler.post {
+                            try { result.success(true) } catch (_: Exception) {}
+                        }
                     }
                     K6_Action.RCVD.BLUE_DISCONNECT -> {
                         resolved = true
-                        handler.post { result.success(false) }
+                        handler.post {
+                            try { result.success(false) } catch (_: Exception) {}
+                        }
                     }
                 }
                 return false
             }
         }
-        rcv.addBleDataResultListener(connKey, listener)
+        try {
+            rcv.addBleDataResultListener(connKey, listener)
+        } catch (e: Exception) {
+            android.util.Log.e("LuckRing", "addBleDataResultListener error", e)
+        }
 
-        val btDevice = deviceMap[address]?.getmBluetoothDevice()
-        val useBtDevice = btDevice != null && !isValidMac(address)
-        if (useBtDevice && !connectViaBluetoothDevice(btDevice)) {
-            BluetoothHelper.getInstance().connectDev(address, "")
-        } else if (!useBtDevice) {
-            BluetoothHelper.getInstance().connectDev(address, "")
+        try {
+            val btDevice = deviceMap[address]?.getmBluetoothDevice()
+            val useBtDevice = btDevice != null && !isValidMac(address)
+            if (useBtDevice && !connectViaBluetoothDevice(btDevice)) {
+                BluetoothHelper.getInstance().connectDev(address, "")
+            } else if (!useBtDevice) {
+                BluetoothHelper.getInstance().connectDev(address, "")
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("LuckRing", "connectDev failed", e)
         }
 
         handler.postDelayed({
             if (!resolved) {
                 resolved = true
-                result.success(false)
+                try { result.success(false) } catch (_: Exception) {}
             }
         }, 15000)
     }
@@ -173,116 +220,280 @@ object LuckRingSdkHelper {
     }
 
     fun disconnect() {
-        BluetoothHelper.getInstance().disConnect()
+        try {
+            BluetoothHelper.getInstance().disConnect()
+        } catch (t: Throwable) {
+            android.util.Log.w("LuckRing", "disconnect failed", t)
+        }
     }
 
-    fun isConnected(): Boolean = BluetoothHelper.getInstance().isConnectOk()
+    fun isConnected(): Boolean = try {
+        val helper = BluetoothHelper.getInstance()
+        val isOk = helper.isConnectOk()
+        if (!isOk) {
+            false
+        } else {
+            val ctx = context
+            if (ctx != null) {
+                val bm = ctx.getSystemService(Context.BLUETOOTH_SERVICE) as? android.bluetooth.BluetoothManager
+                if (bm?.adapter?.isEnabled != true) {
+                    false
+                } else {
+                    val k6Proxy = try { ce.com.cenewbluesdk.proxy.BleFactory.getInstance().k6Proxy } catch (_: Throwable) { null }
+                    val connUtil = try { k6Proxy?.connectUtil } catch (_: Throwable) { null }
+                    val currState = try { connUtil?.currConnectState ?: -1 } catch (_: Throwable) { -1 }
+                    currState == K6_Action.RCVD.BLUE_CONNECTED || isOk
+                }
+            } else {
+                isOk
+            }
+        }
+    } catch (e: Throwable) {
+        false
+    }
 
     fun getHealthData(result: MethodChannel.Result) {
-        healthData.clear()
-        getHealthDataResult = result
-        registerHealthListeners()
-        BluetoothHelper.getInstance().synDevData()
-        val sendData = BluetoothHelper.getInstance().getSendBlueData()
-        sendData.sendHeartRateSwitch(CEBC.OPENSTATUS.OPEN)
-        sendData.sendBloodOxygenDetection(CEBC.OPENSTATUS.OPEN)
-        sendData.sendBloodPressureDetection(CEBC.OPENSTATUS.OPEN)
+        try {
+            if (!isConnected()) {
+                result.success(mapOf("errorMessage" to "Device not connected"))
+                return
+            }
 
-        val handler = android.os.Handler(android.os.Looper.getMainLooper())
-        healthDataTimeoutRunnable = Runnable {
-            // Stop detection to save battery
-            val sendData = BluetoothHelper.getInstance().getSendBlueData()
-            sendData.sendHeartRateSwitch(CEBC.OPENSTATUS.CLOSE)
-            sendData.sendBloodOxygenDetection(CEBC.OPENSTATUS.CLOSE)
-            sendData.sendBloodPressureDetection(CEBC.OPENSTATUS.CLOSE)
-            unregisterHealthListeners()
-            val map = healthData.toMap()
-            getHealthDataResult?.success(map)
+            healthData.clear()
+            getHealthDataResult = result
+            val handler = android.os.Handler(android.os.Looper.getMainLooper())
+            healthDataTimeoutRunnable?.let { handler.removeCallbacks(it) }
+
+            try {
+                registerHealthListeners()
+            } catch (t: Throwable) {
+                android.util.Log.e("LuckRing", "Error registering health listeners", t)
+            }
+
+            try {
+                BluetoothHelper.getInstance().synDevData()
+            } catch (t: Throwable) {
+                android.util.Log.e("LuckRing", "Error calling synDevData", t)
+            }
+
+            try {
+                val sendData = try { BluetoothHelper.getInstance().getSendBlueData() } catch (_: Throwable) { null }
+                try { sendData?.sendHeartRateSwitch(CEBC.OPENSTATUS.OPEN) } catch (t: Throwable) {
+                    android.util.Log.w("LuckRing", "sendHeartRateSwitch OPEN error", t)
+                }
+                try { sendData?.sendBloodOxygenDetection(CEBC.OPENSTATUS.OPEN) } catch (t: Throwable) {
+                    android.util.Log.w("LuckRing", "sendBloodOxygenDetection OPEN error", t)
+                }
+                try { sendData?.sendBloodPressureDetection(CEBC.OPENSTATUS.OPEN) } catch (t: Throwable) {
+                    android.util.Log.w("LuckRing", "sendBloodPressureDetection OPEN error", t)
+                }
+            } catch (t: Throwable) {
+                android.util.Log.e("LuckRing", "Error starting health data measurement switches", t)
+            }
+
+            healthDataTimeoutRunnable = Runnable {
+                try {
+                    // Stop detection to save battery
+                    val sendData = try { BluetoothHelper.getInstance().getSendBlueData() } catch (_: Throwable) { null }
+                    try { sendData?.sendHeartRateSwitch(CEBC.OPENSTATUS.CLOSE) } catch (_: Throwable) {}
+                    try { sendData?.sendBloodOxygenDetection(CEBC.OPENSTATUS.CLOSE) } catch (_: Throwable) {}
+                    try { sendData?.sendBloodPressureDetection(CEBC.OPENSTATUS.CLOSE) } catch (_: Throwable) {}
+                } catch (t: Throwable) {
+                    android.util.Log.w("LuckRing", "Error closing health data detection switches", t)
+                }
+                try {
+                    unregisterHealthListeners()
+                } catch (t: Throwable) {
+                    android.util.Log.w("LuckRing", "Error unregistering health listeners", t)
+                }
+                val map = healthData.toMap()
+                try {
+                    getHealthDataResult?.success(map)
+                } catch (t: Throwable) {
+                    android.util.Log.e("LuckRing", "Error returning health data result", t)
+                } finally {
+                    getHealthDataResult = null
+                }
+            }
+            handler.postDelayed(healthDataTimeoutRunnable!!, 25000)
+        } catch (t: Throwable) {
+            android.util.Log.e("LuckRing", "Fatal error in getHealthData", t)
             getHealthDataResult = null
+            try {
+                result.success(mapOf("errorMessage" to (t.localizedMessage ?: "Failed to get health data")))
+            } catch (_: Exception) {}
         }
-        handler.postDelayed(healthDataTimeoutRunnable!!, 25000)
     }
 
     private fun registerHealthListeners() {
-        val rcv = BluetoothHelper.getInstance().getRcvDataManager()
+        val rcv = try { BluetoothHelper.getInstance().getRcvDataManager() } catch (e: Exception) { null }
+        if (rcv == null) {
+            android.util.Log.w("LuckRing", "getRcvDataManager() returned null, skipping registerHealthListeners")
+            return
+        }
 
-        rcv.addBleDataResultListener(K6_Action.RCVD.RCVD_SPORT_HEART_FOR_SHOW,
-            K6BleDataResult { list: ArrayList<K6_HeartStruct>? ->
-                list?.forEach { hr ->
-                    val value = hr.heartNums ?: 0
-                    healthData.addHeartRate(value, hr.time)
-                }
-                false
-            })
+        try {
+            rcv.addBleDataResultListener(K6_Action.RCVD.RCVD_SPORT_HEART_FOR_SHOW,
+                K6BleDataResult { list: ArrayList<K6_HeartStruct>? ->
+                    try {
+                        list?.forEach { hr ->
+                            if (hr != null) {
+                                val value = hr.heartNums ?: 0
+                                healthData.addHeartRate(value, hr.time)
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        android.util.Log.w("LuckRing", "Error parsing RCVD_SPORT_HEART_FOR_SHOW", t)
+                    }
+                    false
+                })
+        } catch (e: Exception) {
+            android.util.Log.w("LuckRing", "Failed to register RCVD_SPORT_HEART_FOR_SHOW", e)
+        }
 
-        rcv.addBleDataResultListener(K6_Action.RCVD.RCVD_DAILY_HEART,
-            K6BleDataResult { list: ArrayList<K6_HeartStruct>? ->
-                list?.forEach { hr ->
-                    val value = hr.heartNums ?: 0
-                    healthData.addHeartRate(value, hr.time)
-                }
-                false
-            })
+        try {
+            rcv.addBleDataResultListener(K6_Action.RCVD.RCVD_DAILY_HEART,
+                K6BleDataResult { list: ArrayList<K6_HeartStruct>? ->
+                    try {
+                        list?.forEach { hr ->
+                            if (hr != null) {
+                                val value = hr.heartNums ?: 0
+                                healthData.addHeartRate(value, hr.time)
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        android.util.Log.w("LuckRing", "Error parsing RCVD_DAILY_HEART", t)
+                    }
+                    false
+                })
+        } catch (e: Exception) {
+            android.util.Log.w("LuckRing", "Failed to register RCVD_DAILY_HEART", e)
+        }
 
-        rcv.addBleDataResultListener(K6_Action.RCVD.RCVD_SPORT_HEART,
-            K6BleDataResult { list: ArrayList<K6_HeartStruct>? ->
-                list?.forEach { hr ->
-                    val value = hr.heartNums ?: 0
-                    healthData.addHeartRate(value, hr.time)
-                }
-                false
-            })
+        try {
+            rcv.addBleDataResultListener(K6_Action.RCVD.RCVD_SPORT_HEART,
+                K6BleDataResult { list: ArrayList<K6_HeartStruct>? ->
+                    try {
+                        list?.forEach { hr ->
+                            if (hr != null) {
+                                val value = hr.heartNums ?: 0
+                                healthData.addHeartRate(value, hr.time)
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        android.util.Log.w("LuckRing", "Error parsing RCVD_SPORT_HEART", t)
+                    }
+                    false
+                })
+        } catch (e: Exception) {
+            android.util.Log.w("LuckRing", "Failed to register RCVD_SPORT_HEART", e)
+        }
 
-        rcv.addBleDataResultListener(K6_Action.RCVD.RCVD_DATA_TYPE_REAL_O2,
-            K6BleDataResult { list: ArrayList<K6_DATA_TYPE_REAL_O2>? ->
-                list?.forEach { o2 ->
-                    healthData.addBloodOxygen(o2.value, o2.time.toLong())
-                }
-                false
-            })
+        try {
+            rcv.addBleDataResultListener(K6_Action.RCVD.RCVD_DATA_TYPE_REAL_O2,
+                K6BleDataResult { list: ArrayList<K6_DATA_TYPE_REAL_O2>? ->
+                    try {
+                        list?.forEach { o2 ->
+                            if (o2 != null) {
+                                val timeLong = try { o2.time?.toLong() } catch (_: Throwable) { null }
+                                healthData.addBloodOxygen(o2.value, timeLong)
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        android.util.Log.w("LuckRing", "Error parsing RCVD_DATA_TYPE_REAL_O2", t)
+                    }
+                    false
+                })
+        } catch (e: Exception) {
+            android.util.Log.w("LuckRing", "Failed to register RCVD_DATA_TYPE_REAL_O2", e)
+        }
 
-        rcv.addBleDataResultListener(K6_Action.RCVD.RCVD_DATA_TYPE_REAL_BP,
-            K6BleDataResult { list: ArrayList<K6_DATA_TYPE_REAL_BP>? ->
-                list?.forEach { bp ->
-                    healthData.addBloodPressure(bp.bp_sbp, bp.bp_dbp, bp.time.toLong())
-                }
-                false
-            })
+        try {
+            rcv.addBleDataResultListener(K6_Action.RCVD.RCVD_DATA_TYPE_REAL_BP,
+                K6BleDataResult { list: ArrayList<K6_DATA_TYPE_REAL_BP>? ->
+                    try {
+                        list?.forEach { bp ->
+                            if (bp != null) {
+                                val timeLong = try { bp.time?.toLong() } catch (_: Throwable) { null }
+                                healthData.addBloodPressure(bp.bp_sbp, bp.bp_dbp, timeLong)
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        android.util.Log.w("LuckRing", "Error parsing RCVD_DATA_TYPE_REAL_BP", t)
+                    }
+                    false
+                })
+        } catch (e: Exception) {
+            android.util.Log.w("LuckRing", "Failed to register RCVD_DATA_TYPE_REAL_BP", e)
+        }
 
-        rcv.addBleDataResultListener(K6_Action.RCVD.RCVD_K6_SLEEP_DATA,
-            K6BleDataResult { data: K6_sleepData? ->
-                data?.let { healthData.addSleep(it) }
-                false
-            })
+        try {
+            rcv.addBleDataResultListener(K6_Action.RCVD.RCVD_K6_SLEEP_DATA,
+                K6BleDataResult { data: K6_sleepData? ->
+                    try {
+                        data?.let { healthData.addSleep(it) }
+                    } catch (t: Throwable) {
+                        android.util.Log.w("LuckRing", "Error parsing RCVD_K6_SLEEP_DATA", t)
+                    }
+                    false
+                })
+        } catch (e: Exception) {
+            android.util.Log.w("LuckRing", "Failed to register RCVD_K6_SLEEP_DATA", e)
+        }
 
-        rcv.addBleDataResultListener(K6_Action.RCVD.RCVD_SPORT_DATA,
-            K6BleDataResult { list: ArrayList<K6_Sport>? ->
-                list?.forEach { s ->
-                    healthData.addSport(
-                        s.starTime.toLong(),
-                        s.walkSteps,
-                        s.distance,
-                        // Energy arrives in milli-kcal (a 563-step walk reports
-                        // 17536, i.e. 17.5 kcal); normalise to whole kcal to
-                        // match the iOS side.
-                        Math.round(s.calories / 1000.0).toInt(),
-                        s.duration
-                    )
-                }
-                false
-            })
+        try {
+            rcv.addBleDataResultListener(K6_Action.RCVD.RCVD_SPORT_DATA,
+                K6BleDataResult { list: ArrayList<K6_Sport>? ->
+                    try {
+                        list?.forEach { s ->
+                            if (s != null) {
+                                val startSecs = try { s.starTime?.toLong() } catch (_: Throwable) { null }
+                                val cals = try { Math.round(s.calories / 1000.0).toInt() } catch (_: Throwable) { 0 }
+                                healthData.addSport(
+                                    startSecs,
+                                    s.walkSteps,
+                                    s.distance,
+                                    cals,
+                                    s.duration
+                                )
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        android.util.Log.w("LuckRing", "Error parsing RCVD_SPORT_DATA", t)
+                    }
+                    false
+                })
+        } catch (e: Exception) {
+            android.util.Log.w("LuckRing", "Failed to register RCVD_SPORT_DATA", e)
+        }
 
-        rcv.addBleDataResultListener(K6_Action.RCVD.RCVD_BATTERY,
-            K6BleDataResult { info: K6_DATA_TYPE_BATTERY_INFO? ->
-                info?.let { healthData.setBattery(it.battery) }
-                false
-            })
+        try {
+            rcv.addBleDataResultListener(K6_Action.RCVD.RCVD_BATTERY,
+                K6BleDataResult { info: K6_DATA_TYPE_BATTERY_INFO? ->
+                    try {
+                        info?.let { healthData.setBattery(it.battery) }
+                    } catch (t: Throwable) {
+                        android.util.Log.w("LuckRing", "Error parsing RCVD_BATTERY", t)
+                    }
+                    false
+                })
+        } catch (e: Exception) {
+            android.util.Log.w("LuckRing", "Failed to register RCVD_BATTERY", e)
+        }
 
-        rcv.addBleDataResultListener(K6_Action.RCVD.RCVD_DEVINFO,
-            K6BleDataResult { dev: K6_DevInfoStruct? ->
-                dev?.let { healthData.setDeviceInfo(null, it.softwareVer, it.code_id.toString()) }
-                false
-            })
+        try {
+            rcv.addBleDataResultListener(K6_Action.RCVD.RCVD_DEVINFO,
+                K6BleDataResult { dev: K6_DevInfoStruct? ->
+                    try {
+                        dev?.let { healthData.setDeviceInfo(null, it.softwareVer, it.code_id?.toString()) }
+                    } catch (t: Throwable) {
+                        android.util.Log.w("LuckRing", "Error parsing RCVD_DEVINFO", t)
+                    }
+                    false
+                })
+        } catch (e: Exception) {
+            android.util.Log.w("LuckRing", "Failed to register RCVD_DEVINFO", e)
+        }
     }
 
     private fun unregisterHealthListeners() {

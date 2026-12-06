@@ -15,6 +15,7 @@ internal class HealthDataCollector {
     private var batteryLevel: Int? = null
     private var deviceInfo: HashMap<String, String?>? = null
 
+    @Synchronized
     fun clear() {
         heartRateList.clear()
         bloodOxygenList.clear()
@@ -25,38 +26,50 @@ internal class HealthDataCollector {
         deviceInfo = null
     }
 
+    @Synchronized
     fun addHeartRate(value: Int, time: Long?) {
-        val map = HashMap<String, Any?>()
-        map["value"] = value
-        map["timestamp"] = time?.let { formatTimestamp(it) }
-        heartRateList.add(map)
+        try {
+            val map = HashMap<String, Any?>()
+            map["value"] = value
+            map["timestamp"] = time?.let { formatTimestamp(it) }
+            heartRateList.add(map)
+        } catch (_: Throwable) {}
     }
 
+    @Synchronized
     fun addBloodOxygen(value: Int, time: Long?) {
-        val map = HashMap<String, Any?>()
-        map["value"] = value
-        map["timestamp"] = time?.let { formatTimestamp(it) }
-        bloodOxygenList.add(map)
+        try {
+            val map = HashMap<String, Any?>()
+            map["value"] = value
+            map["timestamp"] = time?.let { formatTimestamp(it) }
+            bloodOxygenList.add(map)
+        } catch (_: Throwable) {}
     }
 
+    @Synchronized
     fun addBloodPressure(systolic: Int, diastolic: Int, time: Long?) {
-        val map = HashMap<String, Any?>()
-        map["systolic"] = systolic
-        map["diastolic"] = diastolic
-        map["timestamp"] = time?.let { formatTimestamp(it) }
-        bloodPressureList.add(map)
+        try {
+            val map = HashMap<String, Any?>()
+            map["systolic"] = systolic
+            map["diastolic"] = diastolic
+            map["timestamp"] = time?.let { formatTimestamp(it) }
+            bloodPressureList.add(map)
+        } catch (_: Throwable) {}
     }
 
-    fun addSleep(data: K6_sleepData) {
+    @Synchronized
+    fun addSleep(data: K6_sleepData?) {
+        if (data == null) return
         try {
             val map = HashMap<String, Any?>()
             map["startTime"] = if (data.startTime > 0) formatTimestamp(data.startTime) else null
             map["stage"] = 0
             map["durationMinutes"] = data.sleepTime
             sleepList.add(map)
-        } catch (_: Exception) { }
+        } catch (_: Throwable) {}
     }
 
+    @Synchronized
     fun addSport(
         startSecs: Long?,
         steps: Int,
@@ -64,19 +77,23 @@ internal class HealthDataCollector {
         calories: Int,
         durationSeconds: Int
     ) {
-        val map = HashMap<String, Any?>()
-        map["startTime"] = startSecs?.let { formatTimestamp(it) }
-        map["steps"] = steps
-        map["distance"] = distance
-        map["calories"] = calories
-        map["durationSeconds"] = durationSeconds
-        sportList.add(map)
+        try {
+            val map = HashMap<String, Any?>()
+            map["startTime"] = startSecs?.let { formatTimestamp(it) }
+            map["steps"] = steps
+            map["distance"] = distance
+            map["calories"] = calories
+            map["durationSeconds"] = durationSeconds
+            sportList.add(map)
+        } catch (_: Throwable) {}
     }
 
+    @Synchronized
     fun setBattery(level: Int) {
         batteryLevel = level
     }
 
+    @Synchronized
     fun setDeviceInfo(mac: String?, version: String?, id: String?) {
         deviceInfo = HashMap<String, String?>().apply {
             put("macAddress", mac)
@@ -85,6 +102,7 @@ internal class HealthDataCollector {
         }
     }
 
+    @Synchronized
     fun toMap(): Map<String, Any?> {
         val result = HashMap<String, Any?>()
         result["heartRate"] = ArrayList(heartRateList)
@@ -98,10 +116,19 @@ internal class HealthDataCollector {
     }
 
     private fun formatTimestamp(secs: Long): String {
-        val cal = Calendar.getInstance()
-        cal.timeInMillis = secs * 1000
-        return java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
-            timeZone = java.util.TimeZone.getTimeZone("UTC")
-        }.format(cal.time)
+        return try {
+            val cal = Calendar.getInstance()
+            // If timestamp already looks like milliseconds (greater than year 2000 in ms)
+            if (secs > 946684800000L) {
+                cal.timeInMillis = secs
+            } else {
+                cal.timeInMillis = secs * 1000L
+            }
+            java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
+                timeZone = java.util.TimeZone.getTimeZone("UTC")
+            }.format(cal.time)
+        } catch (_: Throwable) {
+            ""
+        }
     }
 }

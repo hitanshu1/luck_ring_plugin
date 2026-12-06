@@ -84,21 +84,45 @@ class LuckRingPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
                 if (address.isNullOrEmpty()) {
                     result.error("INVALID_ARGS", "address required", null)
                 } else if (!hasPermissions()) {
-                    requestPermissions(result) { LuckRingSdkHelper.connect(address, result) }
+                    requestPermissions(result) {
+                        try {
+                            LuckRingSdkHelper.connect(address, result)
+                        } catch (e: Exception) {
+                            result.error("CONNECT_ERROR", e.localizedMessage ?: "Failed to connect", null)
+                        }
+                    }
                 } else {
-                    LuckRingSdkHelper.connect(address, result)
+                    try {
+                        LuckRingSdkHelper.connect(address, result)
+                    } catch (e: Exception) {
+                        result.error("CONNECT_ERROR", e.localizedMessage ?: "Failed to connect", null)
+                    }
                 }
             }
             "disconnect" -> {
-                LuckRingSdkHelper.disconnect()
-                result.success(null)
+                try {
+                    LuckRingSdkHelper.disconnect()
+                    result.success(null)
+                } catch (e: Exception) {
+                    result.error("DISCONNECT_ERROR", e.localizedMessage ?: "Failed to disconnect", null)
+                }
             }
-            "isConnected" -> result.success(LuckRingSdkHelper.isConnected())
+            "isConnected" -> {
+                try {
+                    result.success(LuckRingSdkHelper.isConnected())
+                } catch (e: Exception) {
+                    result.success(false)
+                }
+            }
             "getHealthData" -> {
-                if (!LuckRingSdkHelper.isConnected()) {
-                    result.success(mapOf("errorMessage" to "Device not connected"))
-                } else {
-                    LuckRingSdkHelper.getHealthData(result)
+                try {
+                    if (!LuckRingSdkHelper.isConnected()) {
+                        result.success(mapOf("errorMessage" to "Device not connected"))
+                    } else {
+                        LuckRingSdkHelper.getHealthData(result)
+                    }
+                } catch (t: Throwable) {
+                    result.success(mapOf("errorMessage" to (t.localizedMessage ?: "Failed to get health data")))
                 }
             }
             else -> result.notImplemented()
